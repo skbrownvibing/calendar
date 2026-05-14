@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>When am I free?</title>
+<style>
+  :root {
+    --bg: #fafaf7;
+    --fg: #1a1a1a;
+    --muted: #6b6b6b;
+    --line: #e3e3df;
+    --accent: #2b5fb1;
+    --accent-fg: white;
+    --busy: #d8d4cc;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--fg);
+    margin: 0; padding: 24px; max-width: 880px; margin-inline: auto;
+  }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.tag { color: var(--muted); margin: 0 0 20px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; margin-bottom: 14px; }
+  .row label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .row input[type=text], .row input[type=number], .row input[type=time], .row select {
+    font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: white;
+  }
+  .row input[type=number] { width: 64px; }
+  button {
+    font: inherit; padding: 7px 14px; border: 1px solid var(--line);
+    border-radius: 6px; background: white; cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  #days-grid { display: grid; gap: 12px; margin: 18px 0; }
+  .day { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: white; }
+  .day h3 { margin: 0 0 8px; font-size: 14px; }
+  .day h3 .date { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .slot { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-variant-numeric: tabular-nums; }
+  .slot.none { color: var(--muted); font-style: italic; }
+  .blurb-wrap { margin-top: 18px; }
+  textarea#blurb {
+    width: 100%; min-height: 140px; font: 14px/1.5 ui-monospace, SF Mono, Menlo, monospace;
+    padding: 10px; border: 1px solid var(--line); border-radius: 6px; background: white; resize: vertical;
+  }
+  .actions { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+  .actions .ok { color: #2a7c3a; font-size: 13px; }
+  details.config { margin-top: 28px; color: var(--muted); font-size: 13px; }
+  details.config input[type=text] { width: 360px; max-width: 100%; }
+  .hidden { display: none !important; }
+  .signed-out { padding: 30px 0; text-align: center; }
+  .error { color: #b03030; margin: 10px 0; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>When am I free?</h1>
+<p class="tag">Reads your Google Calendar, spits out a paste-ready blurb of open times.</p>
+
+<div id="auth" class="signed-out">
+  <button id="signin" class="primary" disabled>Loading Google sign-in…</button>
+  <div id="auth-error" class="error hidden"></div>
+</div>
+
+<div id="app" class="hidden">
+  <div class="row">
+    <label>Timezone
+      <select id="tz">
+        <option value="America/New_York">ET</option>
+        <option value="America/Los_Angeles">PT</option>
+        <option value="custom">Other…</option>
+      </select>
+      <input id="tz-custom" type="text" placeholder="Europe/London" class="hidden" />
+    </label>
+    <label>Days <input id="days" type="number" value="7" min="1" max="30" /></label>
+    <label>Hours
+      <input id="hours-start" type="time" value="09:00" /> –
+      <input id="hours-end" type="time" value="18:00" />
+    </label>
+    <label>Min slot (min) <input id="min-slot" type="number" value="30" min="5" /></label>
+    <label>Ignore busy &lt; (min) <input id="ignore-busy" type="number" value="15" min="0" /></label>
+    <label><input id="include-weekends" type="checkbox" /> Weekends</label>
+    <button id="refresh">Refresh</button>
+    <button id="signout">Sign out</button>
+  </div>
+
+  <div id="days-grid"></div>
+
+  <div class="blurb-wrap">
+    <textarea id="blurb" readonly placeholder="Pick some slots above to see the blurb."></textarea>
+    <div class="actions">
+      <button id="copy" class="primary">Copy</button>
+      <button id="select-all">Select all</button>
+      <button id="select-none">Clear</button>
+      <span id="copied" class="ok hidden">Copied.</span>
+    </div>
+  </div>
+</div>
+
+<details class="config">
+  <summary>Setup (Google OAuth)</summary>
+  <p>This tool runs entirely in your browser. To talk to Google Calendar it needs an OAuth client ID you create in <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Google Cloud Console</a>:</p>
+  <ol>
+    <li>Create OAuth client → <em>Web application</em>.</li>
+    <li>Add the page's origin (e.g. <code id="origin-hint"></code>) to <em>Authorized JavaScript origins</em>.</li>
+    <li>Enable the <em>Google Calendar API</em> for the project.</li>
+    <li>Paste the client ID below.</li>
+  </ol>
+  <div class="row">
+    <input id="client-id" type="text" placeholder="xxx.apps.googleusercontent.com" />
+    <button id="save-config">Save</button>
+  </div>
+</details>
+
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="https://apis.google.com/js/api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
