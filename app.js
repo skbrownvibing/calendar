@@ -137,8 +137,14 @@ function maybeReady() {
     $("signin").textContent = accessToken ? "Refresh sign-in" : "Sign in with Google";
   } else if (gapiReady && gisReady && !getClientId()) {
     $("signin").disabled = true;
-    $("signin").textContent = "Add Google client ID below first";
+    $("signin").textContent = "Add a Google client ID in Setup below ↓";
+    openSetup();
   }
+}
+
+function openSetup() {
+  const d = document.querySelector("details.config");
+  if (d && !d.open) d.open = true;
 }
 
 function loadGapi() {
@@ -169,7 +175,6 @@ function initTokenClient() {
       loadEvents();
     },
   });
-  gisReady = true;
   maybeReady();
 }
 
@@ -441,7 +446,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // Wait for GIS + gapi to load.
   const waitGis = () => {
     if (typeof google !== "undefined" && google.accounts && google.accounts.oauth2) {
-      initTokenClient();
+      gisReady = true;
+      initTokenClient(); // builds the token client only if a client ID exists
+      maybeReady();      // otherwise prompts for one + opens Setup
     } else {
       setTimeout(waitGis, 100);
     }
@@ -453,4 +460,18 @@ document.addEventListener("DOMContentLoaded", () => {
     else setTimeout(waitGapi, 100);
   };
   waitGapi();
+
+  // If Google's scripts never load (ad-blocker, network, CSP), don't hang
+  // forever on "Loading…" — say what's wrong.
+  setTimeout(() => {
+    if (!gisReady || !gapiReady) {
+      $("signin").textContent = "Couldn't load Google sign-in";
+      showAuthError(
+        "Google's sign-in scripts didn't load. This is usually a browser "
+        + "extension (ad/tracker blocker) or network blocking "
+        + "accounts.google.com / apis.google.com. Disable blocking for this "
+        + "page and reload."
+      );
+    }
+  }, 8000);
 });
