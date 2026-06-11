@@ -47,6 +47,7 @@
   }
   .actions { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
   .actions .ok { color: #2a7c3a; font-size: 13px; }
+  p.hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
   details.config { margin-top: 28px; color: var(--muted); font-size: 13px; }
   details.config input[type=text] { width: 360px; max-width: 100%; }
   .hidden { display: none !important; }
@@ -65,22 +66,20 @@
 
 <div id="app" class="hidden">
   <div class="row">
-    <label>Timezone
-      <select id="tz">
+    <label>Show times in
+      <select id="tz-out">
         <option value="America/New_York">ET</option>
         <option value="America/Los_Angeles">PT</option>
-        <option value="custom">Other…</option>
       </select>
-      <input id="tz-custom" type="text" placeholder="Europe/London" class="hidden" />
     </label>
-    <label>Days <input id="days" type="number" value="7" min="1" max="30" /></label>
-    <label>Hours
-      <input id="hours-start" type="time" value="09:00" /> –
-      <input id="hours-end" type="time" value="18:00" />
+    <label>My 10am–7pm is in
+      <select id="tz-in">
+        <option value="America/New_York">ET</option>
+        <option value="America/Los_Angeles">PT</option>
+      </select>
     </label>
-    <label>Min slot (min) <input id="min-slot" type="number" value="30" min="5" /></label>
-    <label>Ignore busy &lt; (min) <input id="ignore-busy" type="number" value="15" min="0" /></label>
-    <label><input id="include-weekends" type="checkbox" /> Weekends</label>
+    <label>Days <input id="days" type="number" value="5" min="1" max="10" /></label>
+    <label><input id="include-weekends" type="checkbox" /> Include weekends</label>
     <button id="refresh">Refresh</button>
     <button id="signout">Sign out</button>
   </div>
@@ -88,13 +87,13 @@
   <div id="days-grid"></div>
 
   <div class="blurb-wrap">
-    <textarea id="blurb" readonly placeholder="Pick some slots above to see the blurb."></textarea>
+    <textarea id="blurb" placeholder="Your availability blurb appears here. Edit it freely before composing."></textarea>
     <div class="actions">
-      <button id="copy" class="primary">Copy</button>
-      <button id="select-all">Select all</button>
-      <button id="select-none">Clear</button>
+      <button id="gmail" class="primary">Compose in Gmail</button>
+      <button id="copy">Copy</button>
       <span id="copied" class="ok hidden">Copied.</span>
     </div>
+    <p class="hint">“Compose in Gmail” opens a new Gmail message with this text in the body — just add a recipient and send. The text above is editable.</p>
   </div>
 </div>
 
