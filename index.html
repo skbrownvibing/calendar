@@ -65,22 +65,20 @@
 
 <div id="app" class="hidden">
   <div class="row">
-    <label>Timezone
-      <select id="tz">
+    <label>Show times in
+      <select id="tz-out">
         <option value="America/New_York">ET</option>
         <option value="America/Los_Angeles">PT</option>
-        <option value="custom">Other…</option>
       </select>
-      <input id="tz-custom" type="text" placeholder="Europe/London" class="hidden" />
     </label>
-    <label>Days <input id="days" type="number" value="7" min="1" max="30" /></label>
-    <label>Hours
-      <input id="hours-start" type="time" value="09:00" /> –
-      <input id="hours-end" type="time" value="18:00" />
+    <label>My 10am–7pm is in
+      <select id="tz-in">
+        <option value="America/New_York">ET</option>
+        <option value="America/Los_Angeles">PT</option>
+      </select>
     </label>
-    <label>Min slot (min) <input id="min-slot" type="number" value="30" min="5" /></label>
-    <label>Ignore busy &lt; (min) <input id="ignore-busy" type="number" value="15" min="0" /></label>
-    <label><input id="include-weekends" type="checkbox" /> Weekends</label>
+    <label>Days <input id="days" type="number" value="5" min="1" max="10" /></label>
+    <label><input id="include-weekends" type="checkbox" /> Include weekends</label>
     <button id="refresh">Refresh</button>
     <button id="signout">Sign out</button>
   </div>
@@ -88,11 +86,9 @@
   <div id="days-grid"></div>
 
   <div class="blurb-wrap">
-    <textarea id="blurb" readonly placeholder="Pick some slots above to see the blurb."></textarea>
+    <textarea id="blurb" readonly placeholder="Your availability blurb appears here."></textarea>
     <div class="actions">
       <button id="copy" class="primary">Copy</button>
-      <button id="select-all">Select all</button>
-      <button id="select-none">Clear</button>
       <span id="copied" class="ok hidden">Copied.</span>
     </div>
   </div>

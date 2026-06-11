@@ -1,15 +1,28 @@
 # When am I free?
 
-A tiny single-page web tool that reads your Google Calendar and produces a paste-ready blurb of open times for emails:
+A tiny single-page web tool that reads your Google Calendar and produces a paste-ready bulleted list of open times for emails:
 
 ```
-Tuesday 3/3: 10am-12pm and 2-7pm ET
-Wednesday 3/4: 9:30am-3pm ET
-Thursday 3/5: 10am-12pm, 2pm-5pm ET
-Friday 3/6: 10am-12pm ET
+* Friday, June 12th: 9:30-4pm ET
+* Monday, June 15th: 9-11am, 12-6pm ET
+* Tuesday, June 16th: 11-5pm ET
+* Wednesday, June 17th: 2-6pm ET
 ```
 
 Runs entirely in the browser. No server, no backend. Your OAuth token stays in `localStorage`.
+
+## Behavior
+
+- Looks at the **next 5 business days starting tomorrow** (extendable up to 10).
+- Considers your day to be **10am–7pm** (slots shorter than 30 minutes are skipped, fully-booked days are omitted).
+- Defaults to **ET** for both the working window and the output times.
+
+## Options
+
+- **Show times in** — write the blurb in ET or PT.
+- **My 10am–7pm is in** — which zone the working window lives in (e.g. set to PT when you're in CA). Independent of the output zone.
+- **Days** — how many days to offer, 1–10.
+- **Include weekends** — count Saturday/Sunday as offerable days.
 
 ## Setup
 
@@ -21,13 +34,6 @@ Runs entirely in the browser. No server, no backend. Your OAuth token stays in `
    - Enable the **Google Calendar API** for the project
 3. Paste the client ID into the **Setup** section of the page → Save.
 4. Click **Sign in with Google** and grant read-only calendar access.
-
-## Use
-
-- Toggle timezone (ET ⇄ PT, or pick any IANA zone via *Other…*).
-- Adjust working hours, lookahead days, minimum slot length, and "ignore busy < N min" (treats tiny calendar blocks as ignorable when finding free time).
-- Uncheck slots you don't want to offer; the blurb updates live.
-- Click **Copy** and paste into any email.
 
 ## Local dev
 

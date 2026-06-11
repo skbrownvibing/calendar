@@ -3,31 +3,35 @@
 const SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
 const STORE = {
   clientId: "wamif:client_id",
-  tz: "wamif:tz",
-  tzCustom: "wamif:tz_custom",
+  tzIn: "wamif:tz_in",
+  tzOut: "wamif:tz_out",
   days: "wamif:days",
-  hoursStart: "wamif:hstart",
-  hoursEnd: "wamif:hend",
-  minSlot: "wamif:min_slot",
-  ignoreBusy: "wamif:ignore_busy",
   includeWeekends: "wamif:weekends",
 };
+
+// Working window (interpreted in the input timezone) and slot rules.
+const WORK_START = { h: 10, m: 0 }; // 10am
+const WORK_END = { h: 19, m: 0 };   // 7pm
+const MIN_SLOT_MS = 30 * 60000;     // don't offer slots shorter than 30 min
+const MAX_DAYS = 10;
+const DEFAULT_DAYS = 5;
 
 let tokenClient = null;
 let accessToken = null;
 let gapiReady = false;
 let gisReady = false;
-let lastDays = []; // [{date, tz, slots: [{start, end, selected}]}]
+let lastDays = []; // [{parts, tzOut, slots: [{start, end}]}]
 
 const $ = (id) => document.getElementById(id);
 
 // ---------- formatting ----------
 
+const MONTHS = ["January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"];
+
 function fmtTzAbbrev(tz) {
   if (tz === "America/New_York") return "ET";
   if (tz === "America/Los_Angeles") return "PT";
-  if (tz === "America/Chicago") return "CT";
-  if (tz === "America/Denver") return "MT";
   try {
     const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "short" })
       .formatToParts(new Date());
@@ -57,32 +61,26 @@ function dateParts(d, tz) {
   return out;
 }
 
-function fmtTime(h, m) {
+function fmtTime(h, m, withSuffix) {
   const suffix = h >= 12 ? "pm" : "am";
   let h12 = h % 12;
   if (h12 === 0) h12 = 12;
   const mm = m === 0 ? "" : ":" + String(m).padStart(2, "0");
-  return { h12, mm, suffix };
+  return `${h12}${mm}${withSuffix ? suffix : ""}`;
 }
 
 function fmtRange(startH, startM, endH, endM) {
-  const a = fmtTime(startH, startM);
-  const b = fmtTime(endH, endM);
-  if (a.suffix === b.suffix) {
-    return `${a.h12}${a.mm}-${b.h12}${b.mm}${b.suffix}`;
-  }
-  return `${a.h12}${a.mm}${a.suffix}-${b.h12}${b.mm}${b.suffix}`;
+  // Suffix on the end time only, e.g. "9:30-4pm", "9-11am", "12-6pm".
+  return `${fmtTime(startH, startM, false)}-${fmtTime(endH, endM, true)}`;
 }
 
-function joinRanges(ranges) {
-  if (ranges.length === 0) return "";
-  if (ranges.length === 1) return ranges[0];
-  if (ranges.length === 2) return `${ranges[0]} and ${ranges[1]}`;
-  return ranges.slice(0, -1).join(", ") + ", and " + ranges[ranges.length - 1];
+function ordinal(n) {
+  if (n % 100 >= 11 && n % 100 <= 13) return n + "th";
+  return n + ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
 }
 
 function fmtDayLabel(parts) {
-  return `${parts.weekday} ${parts.m}/${parts.day}`;
+  return `${parts.weekday}, ${MONTHS[parts.m - 1]} ${ordinal(parts.day)}`;
 }
 
 // ---------- slot math ----------
@@ -100,17 +98,11 @@ function zonedDate(year, month, day, hour, minute, tz) {
   return new Date(utcGuess + (target - actual));
 }
 
-function parseHHMM(s) {
-  const [h, m] = s.split(":").map(Number);
-  return { h, m };
-}
-
-function clampMerge(busy, ignoreBusyMs) {
-  // Sort, drop too-short busy blocks, merge overlapping/adjacent.
-  const filtered = busy.filter((b) => b.end - b.start >= ignoreBusyMs);
-  filtered.sort((a, b) => a.start - b.start);
+function mergeBusy(busy) {
+  // Sort and merge overlapping/adjacent busy blocks.
+  const sorted = busy.slice().sort((a, b) => a.start - b.start);
   const merged = [];
-  for (const b of filtered) {
+  for (const b of sorted) {
     if (merged.length && b.start <= merged[merged.length - 1].end) {
       merged[merged.length - 1].end = Math.max(merged[merged.length - 1].end, b.end);
     } else {
@@ -194,36 +186,43 @@ function getClientId() {
 // ---------- fetching events ----------
 
 async function loadEvents() {
-  const tz = currentTz();
-  const days = clampInt($("days").value, 1, 30, 7);
-  const hStart = parseHHMM($("hours-start").value || "09:00");
-  const hEnd = parseHHMM($("hours-end").value || "18:00");
-  const minSlotMs = clampInt($("min-slot").value, 5, 600, 30) * 60000;
-  const ignoreBusyMs = clampInt($("ignore-busy").value, 0, 600, 15) * 60000;
+  const tzIn = $("tz-in").value;   // zone the 10am-7pm window lives in
+  const tzOut = $("tz-out").value; // zone the blurb is written in
+  const wantDays = clampInt($("days").value, 1, MAX_DAYS, DEFAULT_DAYS);
   const includeWeekends = $("include-weekends").checked;
 
   saveSettings();
 
+  // Enumerate qualifying days starting tomorrow (in the input zone),
+  // skipping weekends unless included, until we have wantDays of them.
   const now = new Date();
-  const todayParts = dateParts(now, tz);
-  const dayStartFirst = zonedDate(todayParts.y, todayParts.m, todayParts.day, 0, 0, tz);
-  const rangeStart = dayStartFirst;
-  const rangeEnd = new Date(rangeStart.getTime() + days * 86400000);
+  const todayParts = dateParts(now, tzIn);
+  // Noon anchor avoids DST edge cases when stepping by 24h.
+  const todayNoon = zonedDate(todayParts.y, todayParts.m, todayParts.day, 12, 0, tzIn).getTime();
+  const dayList = [];
+  for (let i = 1; dayList.length < wantDays && i <= MAX_DAYS * 2 + 4; i++) {
+    const p = dateParts(new Date(todayNoon + i * 86400000), tzIn);
+    const isWeekend = p.weekday === "Saturday" || p.weekday === "Sunday";
+    if (isWeekend && !includeWeekends) continue;
+    dayList.push(p);
+  }
+
+  const first = dayList[0];
+  const last = dayList[dayList.length - 1];
+  const rangeStart = zonedDate(first.y, first.m, first.day, 0, 0, tzIn);
+  const rangeEnd = new Date(zonedDate(last.y, last.m, last.day, 0, 0, tzIn).getTime() + 86400000);
 
   let events;
   try {
-    events = await fetchAllEvents(rangeStart.toISOString(), rangeEnd.toISOString(), tz);
+    events = await fetchAllEvents(rangeStart.toISOString(), rangeEnd.toISOString(), tzIn);
   } catch (err) {
     renderError(err.message || String(err));
     return;
   }
 
   const busyByDay = new Map();
-  for (let i = 0; i < days; i++) {
-    const cursor = new Date(rangeStart.getTime() + i * 86400000);
-    const p = dateParts(cursor, tz);
-    const key = `${p.y}-${p.m}-${p.day}`;
-    busyByDay.set(key, { parts: p, busy: [] });
+  for (const p of dayList) {
+    busyByDay.set(`${p.y}-${p.m}-${p.day}`, { parts: p, busy: [] });
   }
 
   for (const ev of events) {
@@ -231,14 +230,14 @@ async function loadEvents() {
     const s = ev.start.dateTime ? new Date(ev.start.dateTime) : null;
     const e = ev.end.dateTime ? new Date(ev.end.dateTime) : null;
     if (!s || !e) {
-      // all-day: block whole day(s) in target tz
+      // all-day: block whole day(s) in the input tz
       if (ev.start.date && ev.end.date) {
         const sd = ev.start.date.split("-").map(Number);
         const ed = ev.end.date.split("-").map(Number);
-        const start = zonedDate(sd[0], sd[1], sd[2], 0, 0, tz);
-        const end = zonedDate(ed[0], ed[1], ed[2], 0, 0, tz);
+        const start = zonedDate(sd[0], sd[1], sd[2], 0, 0, tzIn);
+        const end = zonedDate(ed[0], ed[1], ed[2], 0, 0, tzIn);
         for (const [, bucket] of busyByDay) {
-          const dayStart = zonedDate(bucket.parts.y, bucket.parts.m, bucket.parts.day, 0, 0, tz);
+          const dayStart = zonedDate(bucket.parts.y, bucket.parts.m, bucket.parts.day, 0, 0, tzIn);
           const dayEnd = new Date(dayStart.getTime() + 86400000);
           if (start < dayEnd && end > dayStart) {
             bucket.busy.push({ start: dayStart.getTime(), end: dayEnd.getTime() });
@@ -247,12 +246,12 @@ async function loadEvents() {
       }
       continue;
     }
-    const sp = dateParts(s, tz);
+    const sp = dateParts(s, tzIn);
     const key = `${sp.y}-${sp.m}-${sp.day}`;
     const bucket = busyByDay.get(key);
     if (bucket) bucket.busy.push({ start: s.getTime(), end: e.getTime() });
     // Could span midnight in tz; also add to subsequent buckets if so.
-    const ep = dateParts(e, tz);
+    const ep = dateParts(e, tzIn);
     if (sp.day !== ep.day || sp.m !== ep.m || sp.y !== ep.y) {
       const nextKey = `${ep.y}-${ep.m}-${ep.day}`;
       const next = busyByDay.get(nextKey);
@@ -263,20 +262,11 @@ async function loadEvents() {
   const result = [];
   for (const [, bucket] of busyByDay) {
     const p = bucket.parts;
-    const isWeekend = p.weekday === "Saturday" || p.weekday === "Sunday";
-    if (isWeekend && !includeWeekends) continue;
-    const dayStart = zonedDate(p.y, p.m, p.day, hStart.h, hStart.m, tz);
-    const dayEnd = zonedDate(p.y, p.m, p.day, hEnd.h, hEnd.m, tz);
-    if (dayEnd <= now) continue;
-    const effectiveStart = new Date(Math.max(dayStart.getTime(), now.getTime()));
-    const merged = clampMerge(bucket.busy, ignoreBusyMs);
-    const slots = freeSlotsForDay(effectiveStart.getTime(), dayEnd.getTime(), merged, minSlotMs);
-    result.push({
-      key: `${p.y}-${p.m}-${p.day}`,
-      parts: p,
-      tz,
-      slots: slots.map((s) => ({ ...s, selected: true })),
-    });
+    const dayStart = zonedDate(p.y, p.m, p.day, WORK_START.h, WORK_START.m, tzIn);
+    const dayEnd = zonedDate(p.y, p.m, p.day, WORK_END.h, WORK_END.m, tzIn);
+    const merged = mergeBusy(bucket.busy);
+    const slots = freeSlotsForDay(dayStart.getTime(), dayEnd.getTime(), merged, MIN_SLOT_MS);
+    result.push({ parts: p, tzOut, slots });
   }
   lastDays = result;
   render();
@@ -310,7 +300,7 @@ function render() {
     const card = document.createElement("div");
     card.className = "day";
     const h3 = document.createElement("h3");
-    h3.innerHTML = `${day.parts.weekday} <span class="date">${day.parts.m}/${day.parts.day}</span>`;
+    h3.textContent = fmtDayLabel(day.parts);
     card.appendChild(h3);
     if (day.slots.length === 0) {
       const none = document.createElement("div");
@@ -318,25 +308,12 @@ function render() {
       none.textContent = "no openings";
       card.appendChild(none);
     } else {
-      for (let i = 0; i < day.slots.length; i++) {
-        const slot = day.slots[i];
-        const row = document.createElement("label");
+      for (const slot of day.slots) {
+        const sp = dateParts(new Date(slot.start), day.tzOut);
+        const ep = dateParts(new Date(slot.end), day.tzOut);
+        const row = document.createElement("div");
         row.className = "slot";
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = slot.selected;
-        cb.addEventListener("change", () => {
-          slot.selected = cb.checked;
-          updateBlurb();
-        });
-        const s = new Date(slot.start);
-        const e = new Date(slot.end);
-        const sp = dateParts(s, day.tz);
-        const ep = dateParts(e, day.tz);
-        const text = document.createElement("span");
-        text.textContent = fmtRange(sp.hour, sp.minute, ep.hour, ep.minute);
-        row.appendChild(cb);
-        row.appendChild(text);
+        row.textContent = fmtRange(sp.hour, sp.minute, ep.hour, ep.minute);
         card.appendChild(row);
       }
     }
@@ -348,15 +325,14 @@ function render() {
 function updateBlurb() {
   const lines = [];
   for (const day of lastDays) {
-    const selected = day.slots.filter((s) => s.selected);
-    if (!selected.length) continue;
-    const ranges = selected.map((s) => {
-      const sp = dateParts(new Date(s.start), day.tz);
-      const ep = dateParts(new Date(s.end), day.tz);
+    if (!day.slots.length) continue; // skip fully-booked days
+    const ranges = day.slots.map((s) => {
+      const sp = dateParts(new Date(s.start), day.tzOut);
+      const ep = dateParts(new Date(s.end), day.tzOut);
       return fmtRange(sp.hour, sp.minute, ep.hour, ep.minute);
     });
-    const tzAbbrev = fmtTzAbbrev(day.tz);
-    lines.push(`${fmtDayLabel(day.parts)}: ${joinRanges(ranges)} ${tzAbbrev}`);
+    const tzAbbrev = fmtTzAbbrev(day.tzOut);
+    lines.push(`* ${fmtDayLabel(day.parts)}: ${ranges.join(", ")} ${tzAbbrev}`);
   }
   $("blurb").value = lines.join("\n");
 }
@@ -373,12 +349,6 @@ function escapeHtml(s) {
 
 // ---------- settings ----------
 
-function currentTz() {
-  const sel = $("tz").value;
-  if (sel === "custom") return $("tz-custom").value.trim() || "America/New_York";
-  return sel;
-}
-
 function clampInt(v, lo, hi, def) {
   const n = Number(v);
   if (!Number.isFinite(n)) return def;
@@ -386,13 +356,9 @@ function clampInt(v, lo, hi, def) {
 }
 
 function saveSettings() {
-  localStorage.setItem(STORE.tz, $("tz").value);
-  localStorage.setItem(STORE.tzCustom, $("tz-custom").value);
+  localStorage.setItem(STORE.tzIn, $("tz-in").value);
+  localStorage.setItem(STORE.tzOut, $("tz-out").value);
   localStorage.setItem(STORE.days, $("days").value);
-  localStorage.setItem(STORE.hoursStart, $("hours-start").value);
-  localStorage.setItem(STORE.hoursEnd, $("hours-end").value);
-  localStorage.setItem(STORE.minSlot, $("min-slot").value);
-  localStorage.setItem(STORE.ignoreBusy, $("ignore-busy").value);
   localStorage.setItem(STORE.includeWeekends, $("include-weekends").checked ? "1" : "");
 }
 
@@ -402,15 +368,10 @@ function loadSettings() {
     if (v != null && v !== "") $(id).value = v;
     else if (fallback != null) $(id).value = fallback;
   };
-  set("tz", STORE.tz, "America/New_York");
-  set("tz-custom", STORE.tzCustom, "");
-  set("days", STORE.days, "7");
-  set("hours-start", STORE.hoursStart, "09:00");
-  set("hours-end", STORE.hoursEnd, "18:00");
-  set("min-slot", STORE.minSlot, "30");
-  set("ignore-busy", STORE.ignoreBusy, "15");
+  set("tz-in", STORE.tzIn, "America/New_York");
+  set("tz-out", STORE.tzOut, "America/New_York");
+  set("days", STORE.days, String(DEFAULT_DAYS));
   $("include-weekends").checked = !!localStorage.getItem(STORE.includeWeekends);
-  $("tz-custom").classList.toggle("hidden", $("tz").value !== "custom");
   $("client-id").value = getClientId();
 }
 
@@ -420,16 +381,9 @@ document.addEventListener("DOMContentLoaded", () => {
   $("origin-hint").textContent = location.origin;
   loadSettings();
 
-  $("tz").addEventListener("change", () => {
-    $("tz-custom").classList.toggle("hidden", $("tz").value !== "custom");
-    loadEvents();
-  });
-  $("tz-custom").addEventListener("change", loadEvents);
+  $("tz-in").addEventListener("change", loadEvents);
+  $("tz-out").addEventListener("change", loadEvents);
   $("days").addEventListener("change", loadEvents);
-  $("hours-start").addEventListener("change", loadEvents);
-  $("hours-end").addEventListener("change", loadEvents);
-  $("min-slot").addEventListener("change", loadEvents);
-  $("ignore-busy").addEventListener("change", loadEvents);
   $("include-weekends").addEventListener("change", loadEvents);
   $("refresh").addEventListener("click", loadEvents);
 
@@ -471,15 +425,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const ok = $("copied");
     ok.classList.remove("hidden");
     setTimeout(() => ok.classList.add("hidden"), 1500);
-  });
-
-  $("select-all").addEventListener("click", () => {
-    for (const d of lastDays) for (const s of d.slots) s.selected = true;
-    render();
-  });
-  $("select-none").addEventListener("click", () => {
-    for (const d of lastDays) for (const s of d.slots) s.selected = false;
-    render();
   });
 
   // Wait for GIS + gapi to load.
