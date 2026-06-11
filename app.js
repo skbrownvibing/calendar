@@ -427,6 +427,17 @@ document.addEventListener("DOMContentLoaded", () => {
     setTimeout(() => ok.classList.add("hidden"), 1500);
   });
 
+  $("gmail").addEventListener("click", () => {
+    const text = $("blurb").value;
+    if (!text) return;
+    // Deep-link to a fresh Gmail compose window with the blurb prefilled.
+    // view=cm + fs=1 = full compose; no extra OAuth scope needed.
+    const url = "https://mail.google.com/mail/?view=cm&fs=1"
+      + "&su=" + encodeURIComponent("My availability")
+      + "&body=" + encodeURIComponent(text);
+    window.open(url, "_blank", "noopener");
+  });
+
   // Wait for GIS + gapi to load.
   const waitGis = () => {
     if (typeof google !== "undefined" && google.accounts && google.accounts.oauth2) {

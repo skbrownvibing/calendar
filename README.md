@@ -17,6 +17,15 @@ Runs entirely in the browser. No server, no backend. Your OAuth token stays in `
 - Considers your day to be **10am–7pm** (slots shorter than 30 minutes are skipped, fully-booked days are omitted).
 - Defaults to **ET** for both the working window and the output times.
 
+## Getting it into an email
+
+The blurb appears in an editable text box. You have two ways out:
+
+- **Compose in Gmail** — opens a brand-new Gmail compose window with the blurb already in the body (subject prefilled to "My availability"). Add a recipient and send. No copy/paste, no extra Google permission — it's just a `mail.google.com` compose deep-link.
+- **Copy** — copies the text to your clipboard to paste anywhere else.
+
+Edit the text box first if you want to add a greeting or trim a line; both buttons use whatever's currently in the box.
+
 ## Options
 
 - **Show times in** — write the blurb in ET or PT.
@@ -43,6 +52,13 @@ python3 -m http.server 8000
 ```
 
 Any static server works.
+
+## Hosting
+
+It's a static site (`index.html` + `app.js`), so any static host works. Whichever URL you land on, add that exact origin to your OAuth client's **Authorized JavaScript origins** (the page shows the origin to add in the Setup section).
+
+- **Vercel** — `vercel` from the repo root (or import the GitHub repo at vercel.com), no build step. You'll get a `https://<project>.vercel.app` URL to bookmark.
+- **GitHub Pages** — enable Pages for the repo/branch in Settings → Pages; serves at `https://<user>.github.io/<repo>/`.
 
 ## Files
 

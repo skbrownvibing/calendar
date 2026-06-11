@@ -47,6 +47,7 @@
   }
   .actions { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
   .actions .ok { color: #2a7c3a; font-size: 13px; }
+  p.hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
   details.config { margin-top: 28px; color: var(--muted); font-size: 13px; }
   details.config input[type=text] { width: 360px; max-width: 100%; }
   .hidden { display: none !important; }
@@ -86,11 +87,13 @@
   <div id="days-grid"></div>
 
   <div class="blurb-wrap">
-    <textarea id="blurb" readonly placeholder="Your availability blurb appears here."></textarea>
+    <textarea id="blurb" placeholder="Your availability blurb appears here. Edit it freely before composing."></textarea>
     <div class="actions">
-      <button id="copy" class="primary">Copy</button>
+      <button id="gmail" class="primary">Compose in Gmail</button>
+      <button id="copy">Copy</button>
       <span id="copied" class="ok hidden">Copied.</span>
     </div>
+    <p class="hint">“Compose in Gmail” opens a new Gmail message with this text in the body — just add a recipient and send. The text above is editable.</p>
   </div>
 </div>
 
