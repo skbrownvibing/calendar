@@ -101,7 +101,10 @@ function zonedDate(year, month, day, hour, minute, tz) {
 }
 
 function parseHHMM(s) {
-  const [h, m] = s.split(":").map(Number);
+  const parts = (s || "").split(":");
+  const h = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return { h: 0, m: 0 };
   return { h, m };
 }
 
@@ -151,40 +154,56 @@ function maybeReady() {
 
 function loadGapi() {
   gapi.load("client", async () => {
-    await gapi.client.init({
-      discoveryDocs: ["https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest"],
-    });
-    gapiReady = true;
-    maybeReady();
+    try {
+      await gapi.client.init({
+        discoveryDocs: ["https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest"],
+      });
+      gapiReady = true;
+      maybeReady();
+    } catch (err) {
+      showAuthError("Failed to initialize Google API client: " + extractErrorMessage(err));
+    }
   });
 }
 
 function initTokenClient() {
   const clientId = getClientId();
   if (!clientId) return;
-  tokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: clientId,
-    scope: SCOPE,
-    callback: (resp) => {
-      if (resp.error) {
-        showAuthError(resp.error_description || resp.error);
-        return;
-      }
-      accessToken = resp.access_token;
-      gapi.client.setToken({ access_token: accessToken });
-      $("auth").classList.add("hidden");
-      $("app").classList.remove("hidden");
-      loadEvents();
-    },
-  });
-  gisReady = true;
-  maybeReady();
+  try {
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: SCOPE,
+      callback: (resp) => {
+        if (resp.error) {
+          showAuthError(resp.error_description || resp.error);
+          return;
+        }
+        accessToken = resp.access_token;
+        gapi.client.setToken({ access_token: accessToken });
+        $("auth").classList.add("hidden");
+        $("app").classList.remove("hidden");
+        loadEvents();
+      },
+    });
+    gisReady = true;
+    maybeReady();
+  } catch (err) {
+    showAuthError("Invalid OAuth client ID: " + extractErrorMessage(err));
+  }
 }
 
 function showAuthError(msg) {
   const el = $("auth-error");
   el.textContent = msg;
   el.classList.remove("hidden");
+}
+
+function extractErrorMessage(err) {
+  if (!err) return "Unknown error";
+  if (err.result && err.result.error) return err.result.error.message || err.result.error.code || "API error";
+  if (err.message) return err.message;
+  const s = String(err);
+  return s === "[object Object]" ? "Unknown error" : s;
 }
 
 function getClientId() {
@@ -214,7 +233,7 @@ async function loadEvents() {
   try {
     events = await fetchAllEvents(rangeStart.toISOString(), rangeEnd.toISOString(), tz);
   } catch (err) {
-    renderError(err.message || String(err));
+    renderError(extractErrorMessage(err));
     return;
   }
 
@@ -375,7 +394,17 @@ function escapeHtml(s) {
 
 function currentTz() {
   const sel = $("tz").value;
-  if (sel === "custom") return $("tz-custom").value.trim() || "America/New_York";
+  if (sel === "custom") {
+    const custom = $("tz-custom").value.trim();
+    if (!custom) return "America/New_York";
+    try {
+      Intl.DateTimeFormat(undefined, { timeZone: custom });
+      return custom;
+    } catch {
+      renderError("Invalid timezone: " + custom);
+      return "America/New_York";
+    }
+  }
   return sel;
 }
 
@@ -443,7 +472,13 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("signout").addEventListener("click", () => {
-    if (accessToken) google.accounts.oauth2.revoke(accessToken, () => {});
+    if (accessToken) {
+      google.accounts.oauth2.revoke(accessToken, (resp) => {
+        if (resp && resp.error) {
+          console.warn("Token revocation failed:", resp.error);
+        }
+      });
+    }
     accessToken = null;
     gapi.client.setToken(null);
     $("app").classList.add("hidden");
@@ -462,15 +497,21 @@ document.addEventListener("DOMContentLoaded", () => {
   $("copy").addEventListener("click", async () => {
     const text = $("blurb").value;
     if (!text) return;
+    let copied = false;
     try {
       await navigator.clipboard.writeText(text);
+      copied = true;
     } catch {
       $("blurb").select();
-      document.execCommand("copy");
+      copied = document.execCommand("copy");
     }
-    const ok = $("copied");
-    ok.classList.remove("hidden");
-    setTimeout(() => ok.classList.add("hidden"), 1500);
+    if (copied) {
+      const ok = $("copied");
+      ok.classList.remove("hidden");
+      setTimeout(() => ok.classList.add("hidden"), 1500);
+    } else {
+      renderError("Failed to copy to clipboard. Please select the text and copy manually.");
+    }
   });
 
   $("select-all").addEventListener("click", () => {
@@ -482,19 +523,32 @@ document.addEventListener("DOMContentLoaded", () => {
     render();
   });
 
-  // Wait for GIS + gapi to load.
+  // Wait for GIS + gapi to load (timeout after 15 s).
+  const SCRIPT_TIMEOUT_MS = 15000;
+
+  let gisElapsed = 0;
   const waitGis = () => {
     if (typeof google !== "undefined" && google.accounts && google.accounts.oauth2) {
       initTokenClient();
+    } else if (gisElapsed >= SCRIPT_TIMEOUT_MS) {
+      showAuthError("Google Identity Services failed to load. Check your network or ad-blocker.");
     } else {
-      setTimeout(waitGis, 100);
+      gisElapsed += 200;
+      setTimeout(waitGis, 200);
     }
   };
   waitGis();
 
+  let gapiElapsed = 0;
   const waitGapi = () => {
-    if (typeof gapi !== "undefined") loadGapi();
-    else setTimeout(waitGapi, 100);
+    if (typeof gapi !== "undefined") {
+      loadGapi();
+    } else if (gapiElapsed >= SCRIPT_TIMEOUT_MS) {
+      showAuthError("Google API client library failed to load. Check your network or ad-blocker.");
+    } else {
+      gapiElapsed += 200;
+      setTimeout(waitGapi, 200);
+    }
   };
   waitGapi();
 });
