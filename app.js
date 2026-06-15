@@ -310,7 +310,11 @@ function render() {
     const card = document.createElement("div");
     card.className = "day";
     const h3 = document.createElement("h3");
-    h3.innerHTML = `${day.parts.weekday} <span class="date">${day.parts.m}/${day.parts.day}</span>`;
+    h3.appendChild(document.createTextNode(day.parts.weekday + " "));
+    const dateSpan = document.createElement("span");
+    dateSpan.className = "date";
+    dateSpan.textContent = `${day.parts.m}/${day.parts.day}`;
+    h3.appendChild(dateSpan);
     card.appendChild(h3);
     if (day.slots.length === 0) {
       const none = document.createElement("div");
@@ -363,19 +367,31 @@ function updateBlurb() {
 
 function renderError(msg) {
   const grid = $("days-grid");
-  grid.innerHTML = `<div class="error">${escapeHtml(msg)}</div>`;
+  grid.innerHTML = "";
+  const errDiv = document.createElement("div");
+  errDiv.className = "error";
+  errDiv.textContent = msg;
+  grid.appendChild(errDiv);
   $("blurb").value = "";
-}
-
-function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
 // ---------- settings ----------
 
+function isValidTz(tz) {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function currentTz() {
   const sel = $("tz").value;
-  if (sel === "custom") return $("tz-custom").value.trim() || "America/New_York";
+  if (sel === "custom") {
+    const custom = $("tz-custom").value.trim();
+    return isValidTz(custom) ? custom : "America/New_York";
+  }
   return sel;
 }
 
