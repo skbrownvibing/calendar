@@ -20,6 +20,7 @@ let gisReady = false;
 let lastDays = []; // [{date, tz, slots: [{start, end, selected}]}]
 
 const $ = (id) => document.getElementById(id);
+const MS_PER_DAY = 86400000;
 
 // ---------- formatting ----------
 
@@ -74,6 +75,12 @@ function fmtRange(startH, startM, endH, endM) {
   return `${a.h12}${a.mm}${a.suffix}-${b.h12}${b.mm}${b.suffix}`;
 }
 
+function fmtSlotRange(slot, tz) {
+  const sp = dateParts(new Date(slot.start), tz);
+  const ep = dateParts(new Date(slot.end), tz);
+  return fmtRange(sp.hour, sp.minute, ep.hour, ep.minute);
+}
+
 function joinRanges(ranges) {
   if (ranges.length === 0) return "";
   if (ranges.length === 1) return ranges[0];
@@ -83,6 +90,14 @@ function joinRanges(ranges) {
 
 function fmtDayLabel(parts) {
   return `${parts.weekday} ${parts.m}/${parts.day}`;
+}
+
+function dayKey(parts) {
+  return `${parts.y}-${parts.m}-${parts.day}`;
+}
+
+function zonedDateFromParts(parts, h, m, tz) {
+  return zonedDate(parts.y, parts.m, parts.day, h, m, tz);
 }
 
 // ---------- slot math ----------
@@ -206,9 +221,9 @@ async function loadEvents() {
 
   const now = new Date();
   const todayParts = dateParts(now, tz);
-  const dayStartFirst = zonedDate(todayParts.y, todayParts.m, todayParts.day, 0, 0, tz);
+  const dayStartFirst = zonedDateFromParts(todayParts, 0, 0, tz);
   const rangeStart = dayStartFirst;
-  const rangeEnd = new Date(rangeStart.getTime() + days * 86400000);
+  const rangeEnd = new Date(rangeStart.getTime() + days * MS_PER_DAY);
 
   let events;
   try {
@@ -220,9 +235,9 @@ async function loadEvents() {
 
   const busyByDay = new Map();
   for (let i = 0; i < days; i++) {
-    const cursor = new Date(rangeStart.getTime() + i * 86400000);
+    const cursor = new Date(rangeStart.getTime() + i * MS_PER_DAY);
     const p = dateParts(cursor, tz);
-    const key = `${p.y}-${p.m}-${p.day}`;
+    const key = dayKey(p);
     busyByDay.set(key, { parts: p, busy: [] });
   }
 
@@ -238,8 +253,8 @@ async function loadEvents() {
         const start = zonedDate(sd[0], sd[1], sd[2], 0, 0, tz);
         const end = zonedDate(ed[0], ed[1], ed[2], 0, 0, tz);
         for (const [, bucket] of busyByDay) {
-          const dayStart = zonedDate(bucket.parts.y, bucket.parts.m, bucket.parts.day, 0, 0, tz);
-          const dayEnd = new Date(dayStart.getTime() + 86400000);
+          const dayStart = zonedDateFromParts(bucket.parts, 0, 0, tz);
+          const dayEnd = new Date(dayStart.getTime() + MS_PER_DAY);
           if (start < dayEnd && end > dayStart) {
             bucket.busy.push({ start: dayStart.getTime(), end: dayEnd.getTime() });
           }
@@ -248,13 +263,13 @@ async function loadEvents() {
       continue;
     }
     const sp = dateParts(s, tz);
-    const key = `${sp.y}-${sp.m}-${sp.day}`;
+    const key = dayKey(sp);
     const bucket = busyByDay.get(key);
     if (bucket) bucket.busy.push({ start: s.getTime(), end: e.getTime() });
     // Could span midnight in tz; also add to subsequent buckets if so.
     const ep = dateParts(e, tz);
     if (sp.day !== ep.day || sp.m !== ep.m || sp.y !== ep.y) {
-      const nextKey = `${ep.y}-${ep.m}-${ep.day}`;
+      const nextKey = dayKey(ep);
       const next = busyByDay.get(nextKey);
       if (next) next.busy.push({ start: s.getTime(), end: e.getTime() });
     }
@@ -265,14 +280,14 @@ async function loadEvents() {
     const p = bucket.parts;
     const isWeekend = p.weekday === "Saturday" || p.weekday === "Sunday";
     if (isWeekend && !includeWeekends) continue;
-    const dayStart = zonedDate(p.y, p.m, p.day, hStart.h, hStart.m, tz);
-    const dayEnd = zonedDate(p.y, p.m, p.day, hEnd.h, hEnd.m, tz);
+    const dayStart = zonedDateFromParts(p, hStart.h, hStart.m, tz);
+    const dayEnd = zonedDateFromParts(p, hEnd.h, hEnd.m, tz);
     if (dayEnd <= now) continue;
     const effectiveStart = new Date(Math.max(dayStart.getTime(), now.getTime()));
     const merged = clampMerge(bucket.busy, ignoreBusyMs);
     const slots = freeSlotsForDay(effectiveStart.getTime(), dayEnd.getTime(), merged, minSlotMs);
     result.push({
-      key: `${p.y}-${p.m}-${p.day}`,
+      key: dayKey(p),
       parts: p,
       tz,
       slots: slots.map((s) => ({ ...s, selected: true })),
@@ -329,12 +344,8 @@ function render() {
           slot.selected = cb.checked;
           updateBlurb();
         });
-        const s = new Date(slot.start);
-        const e = new Date(slot.end);
-        const sp = dateParts(s, day.tz);
-        const ep = dateParts(e, day.tz);
         const text = document.createElement("span");
-        text.textContent = fmtRange(sp.hour, sp.minute, ep.hour, ep.minute);
+        text.textContent = fmtSlotRange(slot, day.tz);
         row.appendChild(cb);
         row.appendChild(text);
         card.appendChild(row);
@@ -350,11 +361,7 @@ function updateBlurb() {
   for (const day of lastDays) {
     const selected = day.slots.filter((s) => s.selected);
     if (!selected.length) continue;
-    const ranges = selected.map((s) => {
-      const sp = dateParts(new Date(s.start), day.tz);
-      const ep = dateParts(new Date(s.end), day.tz);
-      return fmtRange(sp.hour, sp.minute, ep.hour, ep.minute);
-    });
+    const ranges = selected.map((s) => fmtSlotRange(s, day.tz));
     const tzAbbrev = fmtTzAbbrev(day.tz);
     lines.push(`${fmtDayLabel(day.parts)}: ${joinRanges(ranges)} ${tzAbbrev}`);
   }
@@ -410,8 +417,22 @@ function loadSettings() {
   set("min-slot", STORE.minSlot, "30");
   set("ignore-busy", STORE.ignoreBusy, "15");
   $("include-weekends").checked = !!localStorage.getItem(STORE.includeWeekends);
-  $("tz-custom").classList.toggle("hidden", $("tz").value !== "custom");
+  syncTzCustomVisibility();
   $("client-id").value = getClientId();
+}
+
+function syncTzCustomVisibility() {
+  $("tz-custom").classList.toggle("hidden", $("tz").value !== "custom");
+}
+
+function setAllSlotsSelected(val) {
+  for (const d of lastDays) for (const s of d.slots) s.selected = val;
+  render();
+}
+
+function pollUntil(predicate, callback, interval) {
+  const tick = () => predicate() ? callback() : setTimeout(tick, interval);
+  tick();
 }
 
 // ---------- wiring ----------
@@ -421,16 +442,12 @@ document.addEventListener("DOMContentLoaded", () => {
   loadSettings();
 
   $("tz").addEventListener("change", () => {
-    $("tz-custom").classList.toggle("hidden", $("tz").value !== "custom");
+    syncTzCustomVisibility();
     loadEvents();
   });
-  $("tz-custom").addEventListener("change", loadEvents);
-  $("days").addEventListener("change", loadEvents);
-  $("hours-start").addEventListener("change", loadEvents);
-  $("hours-end").addEventListener("change", loadEvents);
-  $("min-slot").addEventListener("change", loadEvents);
-  $("ignore-busy").addEventListener("change", loadEvents);
-  $("include-weekends").addEventListener("change", loadEvents);
+  for (const id of ["tz-custom", "days", "hours-start", "hours-end", "min-slot", "ignore-busy", "include-weekends"]) {
+    $(id).addEventListener("change", loadEvents);
+  }
   $("refresh").addEventListener("click", loadEvents);
 
   $("signin").addEventListener("click", () => {
@@ -473,28 +490,11 @@ document.addEventListener("DOMContentLoaded", () => {
     setTimeout(() => ok.classList.add("hidden"), 1500);
   });
 
-  $("select-all").addEventListener("click", () => {
-    for (const d of lastDays) for (const s of d.slots) s.selected = true;
-    render();
-  });
-  $("select-none").addEventListener("click", () => {
-    for (const d of lastDays) for (const s of d.slots) s.selected = false;
-    render();
-  });
-
-  // Wait for GIS + gapi to load.
-  const waitGis = () => {
-    if (typeof google !== "undefined" && google.accounts && google.accounts.oauth2) {
-      initTokenClient();
-    } else {
-      setTimeout(waitGis, 100);
-    }
-  };
-  waitGis();
-
-  const waitGapi = () => {
-    if (typeof gapi !== "undefined") loadGapi();
-    else setTimeout(waitGapi, 100);
-  };
-  waitGapi();
+  $("select-all").addEventListener("click", () => setAllSlotsSelected(true));
+  $("select-none").addEventListener("click", () => setAllSlotsSelected(false));
+  pollUntil(
+    () => typeof google !== "undefined" && google.accounts && google.accounts.oauth2,
+    initTokenClient, 100,
+  );
+  pollUntil(() => typeof gapi !== "undefined", loadGapi, 100);
 });
